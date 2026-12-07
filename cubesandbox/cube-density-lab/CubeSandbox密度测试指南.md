@@ -73,6 +73,13 @@
 
     根据`trajectory-templates.json`中的轨迹文件名，匹配`manifest.csv`的`replay_file`列，再从`image_arm64`或`image_x86`列获取目标架构的原始镜像地址并拉取。轨迹与镜像的版本、案例数量应保持一致。原始镜像仅作为本机Docker构建的输入，无需额外推送到本地Registry；后续推送的是注入envd后的适配镜像。
 
+    以`alangpierce__sucrase-800.replay.json`为例，使用`image_arm64`列中的地址拉取ARM64原始镜像。
+
+    ```shell
+    docker pull --platform linux/arm64 \
+      swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-arm64-alangpierce-sucrase:800-328cc66
+    ```
+
 4. 检查平台与测试目录。
 
     ```shell
