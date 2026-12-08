@@ -83,11 +83,20 @@
       --manifest suite/manifest-54.csv --arch arm64 --phase pull
     ```
 
-    如需手动拉取单个镜像，以`alangpierce__sucrase-800.replay.json`为例，使用`image_arm64`列中的地址。
+    批量拉取x86镜像时，将上面命令中的`--arch arm64`改为`--arch x86`。脚本会读取`image_x86`列，并使用`linux/amd64`平台参数拉取。
+
+    手动拉取单个案例的镜像时，以`alangpierce__sucrase-800.replay.json`为例。ARM64使用`--platform linux/arm64`和`image_arm64`列中的地址。
 
     ```shell
     docker pull --platform linux/arm64 \
       swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-arm64-alangpierce-sucrase:800-328cc66
+    ```
+
+    拉取同一案例的x86镜像时，将`--platform`改为`linux/amd64`，并使用`image_x86`列中的地址。
+
+    ```shell
+    docker pull --platform linux/amd64 \
+      swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-x86-alangpierce-sucrase:800-328cc66
     ```
 
 4. 检查平台与测试目录。
