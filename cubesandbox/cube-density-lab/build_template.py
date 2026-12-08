@@ -278,9 +278,41 @@ def do_cube_smoke(c, args):
         subprocess.run(["docker", "rm", "-f", cid], check=True,
                        stdout=subprocess.DEVNULL, timeout=30)
 
+def cube_image_ref(image_ref, args):
+    repository, has_digest, _ = image_ref.partition("@")
+    if ":" in repository.rsplit("/", 1)[-1]:
+        return repository
+    if args.dry_run:
+        return image_ref
+
+    if not has_digest:
+        inspected = subprocess.run(["docker", "image", "inspect", "--format",
+                                    "{{json .RepoDigests}}", image_ref],
+                                   capture_output=True, text=True, timeout=args.http_timeout)
+        if inspected.returncode:
+            detail = inspected.stderr.strip() or f"exit code {inspected.returncode}"
+            raise RuntimeError(f"cannot inspect local image {image_ref}: {detail}")
+        digests = [digest for digest in (json.loads(inspected.stdout) or [])
+                   if digest.startswith(repository + "@sha256:")]
+        if len(digests) != 1:
+            raise RuntimeError(f"expected one registry digest for {image_ref}, found {len(digests)}; "
+                               "verify the image reference and run the push phase first")
+        image_ref = digests[0]
+
+    # The local image store can report a digest before the image is pushed.
+    manifest_cmd = ["docker", "manifest", "inspect"]
+    if args.registry_http:
+        manifest_cmd.append("--insecure")
+    manifest = subprocess.run(manifest_cmd + [image_ref], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, text=True, timeout=args.http_timeout)
+    if manifest.returncode:
+        detail = manifest.stderr.strip() or f"exit code {manifest.returncode}"
+        raise RuntimeError(f"cannot verify registry manifest {image_ref}: {detail}")
+    return image_ref
+
 def cube_request(c, args):
     payload = {
-        "source_image_ref": ("http://" if args.registry_http else "") + c["local_ref"],
+        "source_image_ref": ("http://" if args.registry_http else "") + cube_image_ref(c["local_ref"], args),
         "instance_type": "cubebox", "network_type": "tap",
         "writable_layer_size": args.writable_layer_size,
         "exposed_ports": [49983],
@@ -323,25 +355,6 @@ def cube_http(args, method, path, payload=None):
 def do_cube_template(c, args):
     context = cube_case_dir(c, args)
     payload = cube_request(c, args)
-    if not args.dry_run:
-        # Submit immutable OCI content, so changing a local tag cannot cause
-        # an old READY job to be mistaken for the newly baked image.
-        inspected = subprocess.run(["docker", "image", "inspect", "--format",
-                                    "{{json .RepoDigests}}", c["local_ref"]],
-                                   capture_output=True, text=True, check=True)
-        repository = c["local_ref"].rsplit(":", 1)[0]
-        digests = [d for d in (json.loads(inspected.stdout) or [])
-                   if d.startswith(repository + "@sha256:")]
-        if len(digests) != 1:
-            raise RuntimeError("expected one registry digest; run push phase first")
-        # Docker's containerd image store can populate RepoDigests at local
-        # build time. Only a registry lookup proves that the digest is published.
-        manifest_cmd = ["docker", "manifest", "inspect"]
-        if args.registry_http:
-            manifest_cmd.append("--insecure")
-        subprocess.run(manifest_cmd + [digests[0]], check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, text=True, timeout=args.http_timeout)
-        payload["source_image_ref"] = ("http://" if args.registry_http else "") + digests[0]
     save_json(payload, context / "request.json")
     if args.dry_run:
         print(f"  POST {args.cube_url}/cube/template/from-image <- {context / 'request.json'}", file=sys.stderr)
@@ -365,6 +378,12 @@ def do_cube_template(c, args):
             raise RuntimeError("CubeMaster returned no job_id")
         state = dict(identity, **{k: job.get(k) for k in
                      ("job_id", "template_id", "status", "phase", "template_status")})
+        detail = str(job.get("error_message") or "")
+        key = os.environ.get("CUBE_API_KEY")
+        if key:
+            detail = detail.replace(key, "<redacted>")
+        if detail:
+            state["error_message"] = detail
         save_json(state, state_path)
         if job.get("status") == "READY":
             template_id = job.get("template_id", "")
@@ -378,7 +397,8 @@ def do_cube_template(c, args):
             c["template_id"] = template_id
             return 0
         if job.get("status") in {"FAILED", "CANCELLED", "CANCELED"}:
-            raise RuntimeError(f"template job {job['job_id']} {job['status']} at {job.get('phase')}; inspect job on CubeMaster")
+            raise RuntimeError(f"template job {job['job_id']} {job['status']} at {job.get('phase')}: "
+                               f"{detail or 'inspect job on CubeMaster'}")
         if time.monotonic() >= deadline:
             raise RuntimeError(f"template wait timed out; job {job['job_id']} remains on server; rerun to poll")
         time.sleep(min(args.poll_interval, max(0, deadline - time.monotonic())))

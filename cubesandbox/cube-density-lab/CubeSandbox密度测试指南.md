@@ -244,7 +244,7 @@
       --json-out "$LAB_ROOT/one-template.json"
     ```
 
-    `cube`阶段使用已推送的envd镜像创建模板，不会重新构建镜像。脚本需要本机Docker中该镜像的RepoDigests；若更换了执行节点，需先拉取对应的适配镜像。
+    `cube`阶段使用已推送的envd镜像创建模板。镜像引用带Tag时，脚本将该Tag直接提交给CubeMaster，由CubeMaster从Registry拉取镜像。若旧构建目录已记录按Digest提交的任务，改用Tag创建模板时需指定新的`--build-dir`。
 
 2. 确认模板状态及映射文件。
 
