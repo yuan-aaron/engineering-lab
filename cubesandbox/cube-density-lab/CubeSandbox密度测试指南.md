@@ -69,9 +69,11 @@
 
 3. 获取轨迹与镜像。
 
-    准备与Benchmark版本匹配的轨迹文件、`manifest.csv`和`trajectory-templates.json`。`trajectory-templates.json`包含55个候选案例；本轮测试排除`hipparchus-math__hipparchus-266.replay.json`，实际使用其余54条轨迹及对应的54个镜像，无需下载`manifest.csv`中的全部镜像。
+    本文测试使用54个原始镜像，因此后续命令使用[manifest-54.csv](manifest-54.csv)。如需选择其他案例的镜像，请查看完整镜像清单[manifest.csv](verified-384/manifest.csv)。
 
-    根据`trajectory-templates.json`中的轨迹文件名，匹配`manifest.csv`的`replay_file`列，再从`image_arm64`或`image_x86`列获取目标架构的原始镜像地址并拉取。轨迹与镜像的版本、案例数量应保持一致。原始镜像仅作为本机Docker构建的输入，无需额外推送到本地Registry；后续推送的是注入envd后的适配镜像。
+    准备与Benchmark版本匹配的轨迹文件，并将`manifest-54.csv`放到`$LAB_ROOT/suite/`。清单中的案例与[本轮ARM64轨迹映射](trajectory-templates-arm64-54-pvon-mvnfix-3fbaa1a9462f.json)一致，已排除`hipparchus-math__hipparchus-266.replay.json`。
+
+    根据轨迹文件名匹配`manifest-54.csv`的`replay_file`列，再从`image_arm64`或`image_x86`列获取目标架构的原始镜像地址并拉取。轨迹与镜像的版本、案例数量应保持一致。原始镜像仅作为本机Docker构建的输入，无需额外推送到本地Registry；后续推送的是注入envd后的适配镜像。
 
     以`alangpierce__sucrase-800.replay.json`为例，使用`image_arm64`列中的地址拉取ARM64原始镜像。
 
@@ -86,7 +88,7 @@
     cd $LAB_ROOT
     ls agent_vm_bench/config/common/
     ls agent_vm_bench/config/oversub/
-    ls suite/manifest.csv suite/trajectory-templates.json suite/replays/ suite/build_template.py
+    ls suite/manifest-54.csv suite/replays/ suite/build_template.py
     ```
 
 5. 启动并检查本地Registry。
@@ -124,7 +126,7 @@
 
 1. 确认输入文件及镜像已就绪。
 
-    原始镜像已在本机Docker中可用，其引用和架构应与`suite/manifest.csv`中的对应记录一致；镜像仅存在于Registry时，需先拉取到本机。以下以ARM64为例，假设模板脚本已放在`suite/build_template.py`。
+    原始镜像已在本机Docker中可用，其引用和架构应与`suite/manifest-54.csv`中的对应记录一致；镜像仅存在于Registry时，需先拉取到本机。以下以ARM64为例，假设模板脚本已放在`suite/build_template.py`。
 
     ```shell
     cd $LAB_ROOT
@@ -143,7 +145,7 @@
     BUILD_ARGS=(
       --provider cubesandbox
       --arch arm64
-      --manifest suite/manifest.csv
+      --manifest suite/manifest-54.csv
       --langs go,ts,java
       --max-wall 2100
       --registry 127.0.0.1:5500 --registry-http
@@ -160,7 +162,7 @@
       --instance "$INSTANCE" --list
     ```
 
-    `--arch arm64`适用于ARM64平台；若目标平台为x86，将其改为`--arch x86`。脚本会分别读取`manifest.csv`中的`image_arm64`或`image_x86`列，需提前准备对应架构的原始镜像。
+    `--arch arm64`适用于ARM64平台；若目标平台为x86，将其改为`--arch x86`。脚本会分别读取`manifest-54.csv`中的`image_arm64`或`image_x86`列，需提前准备对应架构的原始镜像。
 
     `--cube-url`为CubeMaster地址，应与回放配置中的CubeAPI地址区分。目标Registry需可被构建节点及平台拉取镜像的组件访问；仅使用HTTP Registry时添加`--registry-http`，该参数不会修改Docker或平台的Registry信任配置。
 
@@ -201,7 +203,7 @@
       --dry-run
     ```
 
-    批量处理范围由`BUILD_ARGS`中的`--manifest`、`--arch`、`--langs`和`--max-wall`决定。已核对当前`suite/manifest.csv`：ARM64和x86使用`--langs go,ts,java --max-wall 2100`均筛选出与`trajectory-templates.json`一致的55个案例。脚本不会自动读取`trajectory-templates.json`来限定范围，更新清单后需重新核对案例集合。若还需拉取原始镜像，将阶段改为`--phase pull,build,smoke,push`。此命令仅制作、探活并推送镜像，不创建模板；批量创建模板请参见[批量创建模板](#批量创建模板)。
+    批量处理范围由`BUILD_ARGS`中的`--manifest`、`--arch`、`--langs`和`--max-wall`决定。ARM64和x86使用`--langs go,ts,java --max-wall 2100`均会选中`suite/manifest-54.csv`中的54个案例。若还需拉取原始镜像，将阶段改为`--phase pull,build,smoke,push`。此命令仅制作、探活并推送镜像，不创建模板；批量创建模板请参见[批量创建模板](#批量创建模板)。
 
 ### 创建单个模板
 
@@ -277,7 +279,7 @@
 
     脚本会将成功创建且状态为READY的模板汇总到同一个JSON文件，无需手工合并单案例文件。若有案例失败，文件中可能仅包含部分成功结果，应补齐后再进行正式测试。
 
-    本轮使用的映射文件为`$LAB_ROOT/trajectory-templates-arm64.json`。脚本按原筛选条件可能生成55条映射，需从中移除`hipparchus-math__hipparchus-266.replay.json`，确认最终保留54条轨迹及对应模板。此排除通过映射文件控制回放范围，无需删除轨迹目录中的原始文件；其他案例创建失败不应视为本轮计划内的排除。
+    本轮使用的映射文件为`$LAB_ROOT/trajectory-templates-arm64.json`。确认其中的54个轨迹文件名与`suite/manifest-54.csv`的`replay_file`列一致。
 
     - 核对映射非空、覆盖全部所选轨迹，且Template ID格式正确、无重复。
     - 检查各模板的READY状态、镜像Tag/Digest、架构和资源规格，保存“轨迹/Template ID/镜像Tag/Digest”对照记录。
