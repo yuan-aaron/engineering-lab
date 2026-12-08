@@ -75,7 +75,15 @@
 
     根据轨迹文件名匹配`manifest-54.csv`的`replay_file`列，再从`image_arm64`或`image_x86`列获取目标架构的原始镜像地址并拉取。轨迹与镜像的版本、案例数量应保持一致。原始镜像仅作为本机Docker构建的输入，无需额外推送到本地Registry；后续推送的是注入envd后的适配镜像。
 
-    以`alangpierce__sucrase-800.replay.json`为例，使用`image_arm64`列中的地址拉取ARM64原始镜像。
+    将`build_template.py`放到`$LAB_ROOT/suite/`，然后在测试根目录批量拉取本轮的54个ARM64原始镜像。
+
+    ```shell
+    cd "$LAB_ROOT"
+    python3 suite/build_template.py --provider cubesandbox \
+      --manifest suite/manifest-54.csv --arch arm64 --phase pull
+    ```
+
+    如需手动拉取单个镜像，以`alangpierce__sucrase-800.replay.json`为例，使用`image_arm64`列中的地址。
 
     ```shell
     docker pull --platform linux/arm64 \
