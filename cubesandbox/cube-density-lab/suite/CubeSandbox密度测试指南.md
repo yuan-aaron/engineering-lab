@@ -51,7 +51,7 @@
 
 2. 获取并安装agent_vm_bench。
 
-    使用Python虚拟环境隔离依赖。先将`LAB_ROOT`设置为实际测试根目录，以下统一以`/home/cube-density-lab`为路径示例。完整的agent_vm_bench仓库应放在`$LAB_ROOT/agent_vm_bench`。
+    使用Python虚拟环境隔离依赖。将`LAB_ROOT`设为`suite/`所在的父目录。直接使用本仓库时，取`cubesandbox/cube-density-lab`的绝对路径。以下统一以`/home/cube-density-lab`为路径示例，完整的agent_vm_bench仓库应放在`$LAB_ROOT/agent_vm_bench`。
 
     ```shell
     export LAB_ROOT=/home/cube-density-lab
@@ -71,33 +71,37 @@
 
     本文测试使用54个原始镜像，因此后续命令使用[manifest-54.csv](manifest-54.csv)。如需选择其他案例的镜像，请查看完整镜像清单[manifest.csv](verified-384/manifest.csv)。
 
-    准备与Benchmark版本匹配的轨迹文件，并将`manifest-54.csv`放到`$LAB_ROOT/suite/`。清单中的案例与[本轮ARM64轨迹映射](trajectory-templates-arm64-54-pvon-mvnfix-3fbaa1a9462f.json)一致，已排除`hipparchus-math__hipparchus-266.replay.json`。
+    使用`$LAB_ROOT/suite/manifest-54.csv`和`$LAB_ROOT/suite/verified-384/replays/`中的轨迹文件。清单中的案例与[本轮ARM64轨迹映射](trajectory-templates-arm64-54-pvon-mvnfix-3fbaa1a9462f.json)一致，已排除`hipparchus-math__hipparchus-266.replay.json`。回放时，Benchmark根据模板映射从轨迹目录中选出对应案例。
 
-    根据轨迹文件名匹配`manifest-54.csv`的`replay_file`列，再从`image_arm64`或`image_x86`列获取目标架构的原始镜像地址并拉取。轨迹与镜像的版本、案例数量应保持一致。原始镜像仅作为本机Docker构建的输入，无需额外推送到本地Registry；后续推送的是注入envd后的适配镜像。
+    轨迹文件名与`manifest-54.csv`的`replay_file`列对应。轨迹和镜像的版本、案例数量应保持一致。后续推送到本地Registry的是用于创建模板的含envd镜像。
 
-    将`build_template.py`放到`$LAB_ROOT/suite/`，然后在测试根目录批量拉取本轮的54个ARM64原始镜像。
+    1. 单个镜像拉取示例。
 
-    ```shell
-    cd "$LAB_ROOT"
-    python3 suite/build_template.py --provider cubesandbox \
-      --manifest suite/manifest-54.csv --arch arm64 --phase pull
-    ```
+        以`alangpierce__sucrase-800.replay.json`为例。ARM64使用`--platform linux/arm64`和`image_arm64`列中的地址。
 
-    批量拉取x86镜像时，将上面命令中的`--arch arm64`改为`--arch x86`。脚本会读取`image_x86`列，并使用`linux/amd64`平台参数拉取。
+        ```shell
+        docker pull --platform linux/arm64 \
+          swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-arm64-alangpierce-sucrase:800-328cc66
+        ```
 
-    手动拉取单个案例的镜像时，以`alangpierce__sucrase-800.replay.json`为例。ARM64使用`--platform linux/arm64`和`image_arm64`列中的地址。
+        拉取同一案例的x86镜像时，将`--platform`改为`linux/amd64`，并使用`image_x86`列中的地址。
 
-    ```shell
-    docker pull --platform linux/arm64 \
-      swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-arm64-alangpierce-sucrase:800-328cc66
-    ```
+        ```shell
+        docker pull --platform linux/amd64 \
+          swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-x86-alangpierce-sucrase:800-328cc66
+        ```
 
-    拉取同一案例的x86镜像时，将`--platform`改为`linux/amd64`，并使用`image_x86`列中的地址。
+    2. 批量拉取本轮的54个ARM64原始镜像。
 
-    ```shell
-    docker pull --platform linux/amd64 \
-      swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/swerebench-x86-alangpierce-sucrase:800-328cc66
-    ```
+        在测试根目录运行`suite/`中的`build_template.py`。
+
+        ```shell
+        cd "$LAB_ROOT"
+        python3 suite/build_template.py --provider cubesandbox \
+          --manifest suite/manifest-54.csv --arch arm64 --phase pull
+        ```
+
+        批量拉取x86镜像时，将`--arch arm64`改为`--arch x86`。脚本会读取`image_x86`列，并使用`linux/amd64`平台参数拉取。
 
 4. 检查平台与测试目录。
 
@@ -105,7 +109,7 @@
     cd $LAB_ROOT
     ls agent_vm_bench/config/common/
     ls agent_vm_bench/config/oversub/
-    ls suite/manifest-54.csv suite/replays/ suite/build_template.py
+    ls -ld suite/manifest-54.csv suite/verified-384/replays/ suite/build_template.py
     ```
 
 5. 启动并检查本地Registry。
@@ -139,25 +143,25 @@
 
 ### 制作envd镜像
 
-在已准备好的原始测试镜像中注入envd和入口脚本，生成CubeSandbox可用的适配镜像。先选择一个案例完成镜像制作、模板创建和回放验证，通过后再处理完整测试集合。
+先选择一个案例检查镜像、推送到本地Registry并验证单沙箱回放，再处理完整测试集合。
 
-1. 确认输入文件及镜像已就绪。
+1. 检查已有镜像是否包含envd。
 
-    原始镜像已在本机Docker中可用，其引用和架构应与`suite/manifest-54.csv`中的对应记录一致；镜像仅存在于Registry时，需先拉取到本机。以下以ARM64为例，假设模板脚本已放在`suite/build_template.py`。
+    将`IMAGE`设为本地待检查的镜像地址和标签，例如通过`docker load`导入后的镜像引用。命令输出版本号时，表示镜像中的`/usr/bin/envd`可执行。
 
     ```shell
-    cd $LAB_ROOT
-    source .venv/bin/activate
-    python suite/build_template.py --help
+    IMAGE='<镜像地址:标签>'
+    docker run --rm --entrypoint /usr/bin/envd "$IMAGE" -version
     ```
 
-    构建时还需能获取`--envd-image`指定的envd基础镜像，并访问原始镜像所用的apt软件源。
+    如果已有envd和`/testbed`，且镜像启动后`49983`端口的`/health`返回HTTP 204，设置以下公共参数后可直接进入第3步。第3步的`smoke`阶段会检查探活和工作目录。
 
-2. 设置镜像制作及模板创建的公共参数，并核对所选案例。
-
-    以下命令在同一个Bash终端中依次执行。Registry、CubeMaster地址、镜像版本后缀及案例ID需按实际环境修改；调整镜像或沙箱规格时，应使用新的构建目录，避免复用旧模板任务。
+    后续命令在同一个Bash终端中执行。以下以ARM64为例，Registry、CubeMaster地址、镜像版本后缀及案例ID需按实际环境修改。调整镜像或沙箱规格时，应使用新的构建目录，避免复用旧模板任务。
 
     ```shell
+    cd "$LAB_ROOT"
+    source .venv/bin/activate
+
     INSTANCE=alangpierce__sucrase-800
     BUILD_ARGS=(
       --provider cubesandbox
@@ -183,48 +187,50 @@
 
     `--cube-url`为CubeMaster地址，应与回放配置中的CubeAPI地址区分。目标Registry需可被构建节点及平台拉取镜像的组件访问；仅使用HTTP Registry时添加`--registry-http`，该参数不会修改Docker或平台的Registry信任配置。
 
-3. 制作单个案例的envd镜像，完成本地探活并推送到目标Registry。
+2. 制作envd镜像。
 
-    先执行预览，核对原始镜像、目标架构及适配镜像的目标地址。`--dry-run`仅输出计划执行的命令，不实际构建或推送镜像。
-
-    ```shell
-    python suite/build_template.py "${BUILD_ARGS[@]}" \
-      --instance "$INSTANCE" \
-      --phase build,smoke,push \
-      --dry-run
-    ```
-
-    确认预览无误后，去掉`--dry-run`正式执行。
+    需要注入envd时，确认本地原始镜像的标签和架构与清单一致。构建还需能获取`--envd-image`指定的基础镜像并访问原始镜像使用的apt软件源。先预览构建命令，核对原始镜像、架构和构建后的标签。
 
     ```shell
     python suite/build_template.py "${BUILD_ARGS[@]}" \
       --instance "$INSTANCE" \
-      --phase build,smoke,push
-    ```
-
-    若原始镜像尚未拉取到本机，可将预览和正式执行命令中的阶段均改为`--phase pull,build,smoke,push`，先拉取原始镜像再进行适配。
-
-    各阶段作用如下。
-
-    - `build`：基于原始镜像复制envd和入口脚本，安装运行所需工具，并按清单中的工作目录准备`/testbed`。
-    - `smoke`：启动临时Docker容器，检查envd健康状态及工作目录。
-    - `push`：将适配镜像推送到目标Registry，供后续创建模板使用。
-
-    如需仅批量制作envd镜像，去掉`--instance "$INSTANCE"`即可。建议先完成后续单模板创建和单沙箱回放验证，再执行批量操作。
-
-    批量预览命令如下，确认案例集合和镜像地址无误后，去掉`--dry-run`正式执行。
-
-    ```shell
-    python suite/build_template.py "${BUILD_ARGS[@]}" \
-      --phase build,smoke,push \
+      --phase build \
       --dry-run
     ```
 
-    批量处理范围由`BUILD_ARGS`中的`--manifest`、`--arch`、`--langs`和`--max-wall`决定。ARM64和x86使用`--langs go,ts,java --max-wall 2100`均会选中`suite/manifest-54.csv`中的54个案例。若还需拉取原始镜像，将阶段改为`--phase pull,build,smoke,push`。此命令仅制作、探活并推送镜像，不创建模板；批量创建模板请参见[批量创建模板](#批量创建模板)。
+    确认预览后执行构建。脚本会复制envd和入口脚本、安装运行所需工具，并准备`/testbed`。
+
+    ```shell
+    python suite/build_template.py "${BUILD_ARGS[@]}" \
+      --instance "$INSTANCE" \
+      --phase build
+    ```
+
+    若原始镜像尚未导入或拉取，将构建命令改为`--phase pull,build`。批量制作时，可重复传入`--instance`指定需要制作的案例。全部案例都需要制作时，去掉`--instance "$INSTANCE"`。
+
+3. 探活并推送到本地Registry。
+
+    第2步构建的镜像已带有目标标签。复用本地镜像时，先预览推送命令，核对其中的目标标签。若本地镜像使用其他标签，用`docker tag "$IMAGE" '<目标镜像地址:标签>'`补上预览中的标签。
+
+    ```shell
+    python suite/build_template.py "${BUILD_ARGS[@]}" \
+      --instance "$INSTANCE" \
+      --phase push --dry-run
+    ```
+
+    启动临时容器探活，通过后推送到`--registry`指定的本地Registry。
+
+    ```shell
+    python suite/build_template.py "${BUILD_ARGS[@]}" \
+      --instance "$INSTANCE" \
+      --phase smoke,push
+    ```
+
+    已探活的镜像可用`--phase push`直接推送。已探活且已按目标标签推送的镜像可进入模板创建。全部镜像准备好后，去掉`--instance "$INSTANCE"`即可批量推送。ARM64和x86按上述清单及筛选参数均会选中54个案例。
 
 ### 创建单个模板
 
-将前一步制作的envd镜像转换为CubeSandbox Template，沙箱规格如下。
+将包含envd的镜像转换为CubeSandbox Template，沙箱规格如下。
 
 **表 2**  沙箱规格
 
@@ -272,7 +278,7 @@
 
 ### 批量创建模板
 
-单沙箱回放验证通过后，对本轮选中的全部案例制作envd镜像、创建模板并生成完整映射。
+单沙箱回放验证通过后，为本轮选中的全部案例创建模板并生成完整映射。
 
 1. 核对完整测试集合。
 
@@ -280,17 +286,17 @@
     python suite/build_template.py "${BUILD_ARGS[@]}" --list
     ```
 
-    不指定`--instance`时，脚本按`--arch`、`--langs`和`--max-wall`筛选清单。核对实际案例数量，并确保每个案例的原始镜像均已在本机准备好。
+    不指定`--instance`时，脚本按`--arch`、`--langs`和`--max-wall`筛选清单。核对实际案例数量，并按[制作envd镜像](#制作envd镜像)确认每个案例的镜像都已按目标标签推送到本地Registry。
 
-2. 批量制作envd镜像并创建模板。
+2. 批量创建模板。
 
     ```shell
     python suite/build_template.py "${BUILD_ARGS[@]}" \
-      --phase build,smoke,push,cube \
+      --phase cube \
       --json-out "$LAB_ROOT/trajectory-templates-arm64.json"
     ```
 
-    此命令会处理完整筛选集合，包括已验证的单个案例。相同输入下，镜像构建可利用Docker缓存，模板阶段会根据构建目录中的任务记录查询已有任务。若镜像、目标环境或规格发生变化，需更换构建目录及镜像版本后缀。
+    此命令会处理完整筛选集合，包括已验证的单个案例。模板阶段会根据构建目录中的任务记录查询已有任务。若镜像、目标环境或规格发生变化，需更换构建目录及镜像版本后缀。
 
 3. 检查模板和完整映射。
 
@@ -386,7 +392,7 @@
 
     replay:
       # 轨迹目录，填写实际绝对路径
-      trajectory_dir: "/home/cube-density-lab/suite/replays"
+      trajectory_dir: "/home/cube-density-lab/suite/verified-384/replays"
       trajectory_glob: "*.replay.json"
 
       # 本轮测试实际使用54个轨迹，已排除hipparchus-math__hipparchus-266.replay.json
@@ -419,7 +425,9 @@
     ```
 
     > [!NOTE] 说明<br>
-    > 示例中的连接信息、轨迹目录、映射文件和磁盘名称需按实际环境修改。YAML中的`/home/cube-density-lab`需统一替换为`LAB_ROOT`所指目录的实际绝对路径，不要直接写`$LAB_ROOT`并假定加载器会展开。还需确认当前服务器的benchmark已支持将`allow_internet_access`传给SDK；
+    > 示例中的连接信息、轨迹目录、映射文件和磁盘名称需按实际环境修改。YAML中的`/home/cube-density-lab`需统一替换为`LAB_ROOT`所指目录的实际绝对路径，不要直接写`$LAB_ROOT`并假定加载器会展开。
+
+    本轮采用`allow_internet_access: false`和示例中的包管理工具离线配置。确认当前Benchmark版本支持将`allow_internet_access`传给SDK，并通过[单沙箱回放](#单沙箱回放验证)验证外网访问限制和回放命令的执行情况。
 
 2. 复制超分比扫描配置文件，并设置基准沙箱数、测试超分比和测试模式。
 
@@ -445,9 +453,67 @@
 
     将`base_config`替换为步骤1中回放配置文件的实际绝对路径，并根据宿主机内存和测试计划调整`running_concurrency`及`ratios`。`multiplier`决定每个槽位的回放次数，`repeats`决定每个超分比的测试轮数；`test_duration`为单轮时间上限，需确认所有计划轨迹能在该时限内完成。
 
+### 测试前环境配置
+
+启动本轮密度测试前，先配置并验证以下三项。修改宿主机和服务配置需要root权限，已达到测试要求的配置可直接验证。
+
+1. 配置宿主机临时端口范围。以下为本轮测试的配置示例。
+
+    ```shell
+    cat > /etc/sysctl.d/99-oversub-ports.conf <<'EOF'
+    net.ipv4.ip_local_port_range = 10000 65535
+    EOF
+
+    sysctl -p /etc/sysctl.d/99-oversub-ports.conf
+    sysctl net.ipv4.ip_local_port_range
+    ```
+
+2. 配置并验证CubeAPI服务的文件描述符上限。
+
+    ```shell
+    mkdir -p /etc/systemd/system/cube-sandbox-cube-api.service.d
+
+    cat > /etc/systemd/system/cube-sandbox-cube-api.service.d/override.conf <<'EOF'
+    [Service]
+    LimitNOFILE=65536
+    EOF
+
+    systemctl daemon-reload
+    systemctl restart cube-sandbox-cube-api.service
+    systemctl show cube-sandbox-cube-api.service -p LimitNOFILE
+    ```
+
+3. 核对Cubelet配额。根据本轮测试的最大超分比和单沙箱规格，确认`mcpu_limit`、`mem_limit`和`mvm_limit`可容纳计划分配的总量。
+
+    ```shell
+    vim /usr/local/services/cubetoolbox/Cubelet/dynamicconf/conf.yaml
+    ```
+
+    历史环境参考值如下。
+
+    ```yaml
+    host:
+      scheduler_label: "default-cluster"
+      quota:
+        mcpu_limit: 7708000
+        mem_limit: "15Ti"
+        mvm_limit: 5000
+    ```
+
+    修改`conf.yaml`后重启Cubelet。待节点重新注册后，查询`QuotaMem`确认内存配额已生效。以下查询适用于单节点环境。
+
+    ```shell
+    systemctl restart cube-sandbox-cubelet
+    ```
+
+    ```shell
+    curl -s http://127.0.0.1:3010/internal/v1/nodes | python3 -c \
+      "import json,sys; print(json.load(sys.stdin)[0]['QuotaMem'])"
+    ```
+
 ### 执行测试
 
-按配置的超分比执行密度测试，执行前请参见[故障排除](#故障排除)，确认已处理已知的环境相关问题。
+完成[测试前环境配置](#测试前环境配置)后，按配置的超分比执行密度测试。
 
 1. 进入agent_vm_bench目录，激活虚拟环境，并设置当前终端的文件描述符数量上限。
 
@@ -469,11 +535,12 @@
     unset HTTP_PROXY HTTPS_PROXY ALL_PROXY
     unset no_proxy NO_PROXY
 
+    # 以实际宿主机IP为准
     export CUBE_PROXY_NODE_IP=192.168.20.31
     # 代理HTTP端口使用默认80，无需额外设置CUBE_PROXY_PORT_HTTP
     ```
 
-    `swapoff -a`作用于宿主机，`swapon --show`无输出表示当前没有启用的Swap。当前SDK在未设置`CUBE_PROXY_PORT_HTTP`时使用80端口；若终端曾设置其他端口，应先执行`unset CUBE_PROXY_PORT_HTTP`恢复默认值。
+    `swapoff -a`作用于宿主机，`swapon --show`无输出表示当前没有启用的Swap。SDK使用`CUBE_PROXY_NODE_IP`直接连接代理节点，绕过代理域名解析。代理使用80端口时，可执行`unset CUBE_PROXY_PORT_HTTP`恢复默认值。代理监听其他端口时，将`CUBE_PROXY_PORT_HTTP`设为实际端口。
 
 3. 启动测试。
 
@@ -543,17 +610,7 @@ cubecli unsafe rm -a -f
 
 **解决方案**
 
-1. 确认CubeSandbox代理节点的实际IP和HTTP端口。
-2. 在运行测试的终端中显式指定代理节点，利用SDK内置的IPOverrideTransport直接连接IP，绕过代理域名解析。以下IP和端口需按实际环境替换。
-
-    ```shell
-    export CUBE_PROXY_NODE_IP=192.168.20.31
-    # 代理HTTP端口使用默认80，无需额外设置CUBE_PROXY_PORT_HTTP
-    ```
-
-    当前核对的SDK默认使用HTTP 80端口；仅在代理监听其他端口时设置`CUBE_PROXY_PORT_HTTP`。
-
-3. 验证沙箱的外网访问限制是否生效，并检查回放日志，确认编译和测试命令的执行情况。若断网后暴露依赖缺失问题，请参见[镜像缺少依赖](#镜像缺少依赖)，根据测试目的决定是否修复。
+核对代理节点的实际IP和HTTP端口，并按[执行测试](#执行测试)中的步骤在当前终端设置代理节点。SDK通过`IPOverrideTransport`直接连接该IP。
 
 ### 临时端口不足
 
@@ -567,19 +624,7 @@ cubecli unsafe rm -a -f
 
 **解决方案**
 
-根据环境扩大临时端口范围。
-
-```shell
-cat > /etc/sysctl.d/99-oversub-ports.conf <<'EOF'
-net.ipv4.ip_local_port_range = 10000 65535
-EOF
-
-# 立即生效
-sysctl -p /etc/sysctl.d/99-oversub-ports.conf
-
-# 确认
-sysctl net.ipv4.ip_local_port_range
-```
+按[测试前环境配置](#测试前环境配置)核对临时端口范围。若仍出现错误，继续检查出站连接使用的源IP、并发连接数和`TIME_WAIT`连接数。
 
 ### 文件句柄不足
 
@@ -593,25 +638,7 @@ sysctl net.ipv4.ip_local_port_range
 
 **解决方案**
 
-1. 为CubeAPI服务增加文件描述符限制。
-
-    ```shell
-    mkdir -p /etc/systemd/system/cube-sandbox-cube-api.service.d
-
-    cat > /etc/systemd/system/cube-sandbox-cube-api.service.d/override.conf <<'EOF'
-    [Service]
-    LimitNOFILE=65536
-    EOF
-
-    systemctl daemon-reload
-    systemctl restart cube-sandbox-cube-api.service
-    ```
-
-2. 验证服务限制。
-
-    ```shell
-    systemctl show cube-sandbox-cube-api.service -p LimitNOFILE
-    ```
+按[执行测试](#执行测试)核对运行测试的Shell上限，并按[测试前环境配置](#测试前环境配置)验证CubeAPI服务的`LimitNOFILE`。
 
 ### 资源配额不足
 
@@ -629,24 +656,7 @@ sysctl net.ipv4.ip_local_port_range
 
 1. 磁盘空间与inode：执行`df -h`、`df -i`，以及检查镜像、快照、日志占用。
 2. Template/Sandbox状态：Template是否READY，是否有大量遗留沙箱占用资源。
-3. Cubelet配额配置：确认`mcpu_limit`、`mem_limit`、`mvm_limit`是否足够容纳计划的配置总量。
-
-查看配置。
-
-```shell
-vim /usr/local/services/cubetoolbox/Cubelet/dynamicconf/conf.yaml
-```
-
-历史环境参考值：
-
-```yaml
-host:
-  scheduler_label: "default-cluster"
-  quota:
-    mcpu_limit: 7708000
-    mem_limit: "15Ti"
-    mvm_limit: 5000
-```
+3. 按[测试前环境配置](#测试前环境配置)核对Cubelet配额，确认计划的配置总量在配额之内。
 
 ### 沙箱创建失败
 
@@ -676,26 +686,7 @@ host:
 
 **解决方案**
 
-1. 若本轮测试要求沙箱断网运行，在回放配置文件中设置以下参数，并确认当前agent_vm_bench版本支持将该参数传递给CubeSandbox，具体配置请参见[修改配置文件](#修改配置文件)。
-
-    ```yaml
-    cubesandbox:
-      allow_internet_access: false
-    ```
-
-2. 根据镜像和轨迹需要，配置回放环境中的包管理工具离线选项，具体配置请参见[修改配置文件](#修改配置文件)。
-
-    ```yaml
-    replay:
-      workdir: "/testbed"
-      env:
-        NPM_CONFIG_OFFLINE: "true"
-        NPM_CONFIG_PREFER_OFFLINE: "true"
-        NPM_CONFIG_UPDATE_NOTIFIER: "false"
-        NPM_CONFIG_FETCH_RETRIES: "0"
-        COREPACK_ENABLE_NETWORK: "0"
-        YARN_ENABLE_NETWORK: "false"
-    ```
+按[修改配置文件](#修改配置文件)核对沙箱外网访问限制和包管理工具的离线选项。若断网后出现依赖错误，参见[镜像缺少依赖](#镜像缺少依赖)。
 
 ### 镜像缺少依赖
 
